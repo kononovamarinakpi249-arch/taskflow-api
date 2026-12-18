@@ -1,17 +1,18 @@
 {
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "taskflow-api",
-	"main": "src/index.js",
-	"compatibility_date": "2026-11-23",
-	"observability": {
-		"enabled": true
-	},
-	"upload_source_maps": true,
-	"d1_databases": [
-		{
-			"binding": "DB",
-			"database_name": "taskflow-db",
-			"database_id": "2b73ad00-7362-4b99-838e-9b99dad03f4e"
-		}
-	]
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "taskflow-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "upload_source_maps": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "taskflow-db",
+      "database_id": "2b73ad00-7362-4b99-838e-9b99dad03f4e"
+    }
+  ]
 }
