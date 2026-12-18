@@ -1,10 +1,19 @@
+
 const origins = new Set([
-  'http://localhost:5173', 'http://127.0.0.1:5173',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
 ]);
 
 const resources = {
   projects: ['name', 'description'],
-  tasks: ['title', 'description', 'status', 'priority', 'projectId'],
+  tasks: [
+    'title',
+    'description',
+    'status',
+    'priority',
+    'projectId',
+    'dueDate'
+  ],
 };
 
 class ApiError extends Error {
@@ -18,26 +27,57 @@ function textField(value, name, max, required = false) {
   if (typeof value !== 'string') {
     throw new ApiError(400, `${name}: expected string`);
   }
+
   const s = value.trim();
+
   if ((required && !s) || s.length > max) {
     throw new ApiError(400, `${name}: invalid length`);
   }
+
   return s;
+}
+
+function validateDueDate(value) {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
+    throw new ApiError(400, 'Invalid dueDate');
+  }
+
+  const date = new Date(`${value}T00:00:00Z`);
+
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value
+  ) {
+    throw new ApiError(400, 'Invalid dueDate');
+  }
+
+  return value;
 }
 
 async function readBody(request) {
   if (!request.headers.get('Content-Type')?.includes('application/json')) {
     throw new ApiError(415, 'Expected application/json');
   }
+
   let body;
+
   try {
     body = await request.json();
   } catch {
     throw new ApiError(400, 'Invalid JSON');
   }
+
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new ApiError(400, 'Expected JSON object');
   }
+
   return body;
 }
 
@@ -58,6 +98,7 @@ async function validate(db, resource, input) {
   const title = textField(input.title, 'title', 150, true);
   const status = input.status ?? 'todo';
   const priority = input.priority ?? 'medium';
+  const dueDate = validateDueDate(input.dueDate);
 
   if (!['todo', 'in_progress', 'done'].includes(status)) {
     throw new ApiError(400, 'Invalid status');
@@ -89,7 +130,8 @@ async function validate(db, resource, input) {
     description,
     status,
     priority,
-    projectId
+    projectId,
+    dueDate
   };
 }
 
@@ -98,8 +140,75 @@ async function crud(request, db, resource, id, json) {
   const method = request.method;
 
   if (method === 'GET' && !id) {
-    const result = await db.prepare(
-      `SELECT * FROM ${resource} ORDER BY createdAt DESC, id DESC`
+    const url = new URL(request.url);
+
+    const status = url.searchParams.get('status');
+    const search = url.searchParams.get('search');
+    const limitParam = url.searchParams.get('limit');
+    const offsetParam = url.searchParams.get('offset');
+
+    const conditions = [];
+    const values = [];
+
+    if (resource === 'tasks') {
+      if (status !== null) {
+        if (!['todo', 'in_progress', 'done'].includes(status)) {
+          throw new ApiError(400, 'Invalid status');
+        }
+
+        conditions.push('status = ?');
+        values.push(status);
+      }
+
+      if (search !== null) {
+        conditions.push('title LIKE ?');
+        values.push(`%${search}%`);
+      }
+    }
+
+    let sql = `SELECT * FROM ${resource}`;
+
+    if (conditions.length > 0) {
+      sql += ` WHERE ${conditions.join(' AND ')}`;
+    }
+
+    sql += ' ORDER BY createdAt DESC, id DESC';
+
+    if (
+      resource === 'tasks' &&
+      (limitParam !== null || offsetParam !== null)
+    ) {
+      const limit = limitParam === null ? 50 : Number(limitParam);
+      const offset = offsetParam === null ? 0 : Number(offsetParam);
+
+      if (
+        (limitParam !== null && !/^\d+$/.test(limitParam)) ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > 100
+      ) {
+        throw new ApiError(400, 'Invalid limit');
+      }
+
+      if (
+        (offsetParam !== null && !/^\d+$/.test(offsetParam)) ||
+        !Number.isInteger(offset) ||
+        offset < 0 ||
+        offset > 10000
+      ) {
+        throw new ApiError(400, 'Invalid offset');
+      }
+
+      sql += ' LIMIT ? OFFSET ?';
+      values.push(limit, offset);
+    }
+
+    const statement = db.prepare(sql);
+
+    const result = await (
+      values.length > 0
+        ? statement.bind(...values)
+        : statement
     ).all();
 
     return json({ data: result.results });
@@ -199,10 +308,12 @@ export async function handleApi(request, env) {
 
   if (origins.has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
+
     headers.set(
       'Access-Control-Allow-Methods',
       'GET, POST, PUT, DELETE, OPTIONS'
     );
+
     headers.set(
       'Access-Control-Allow-Headers',
       'Content-Type'
@@ -243,6 +354,20 @@ export async function handleApi(request, env) {
       });
     }
 
+    if (
+      path === '/api/statistics' &&
+      request.method === 'GET'
+    ) {
+      const result = await env.DB.prepare(
+        `SELECT status, COUNT(*) AS count
+         FROM tasks
+         GROUP BY status
+         ORDER BY status`
+      ).all();
+
+      return json({ data: result.results });
+    }
+
     const match =
       /^\/api\/(projects|tasks)(?:\/([^/]+))?\/?$/.exec(path);
 
@@ -257,6 +382,7 @@ export async function handleApi(request, env) {
       match[2],
       json
     );
+
   } catch (error) {
     if (error instanceof ApiError) {
       return json(
