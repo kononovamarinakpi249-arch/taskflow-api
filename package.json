@@ -6,7 +6,9 @@
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
     "start": "wrangler dev",
-    "test": "vitest"
+    "local": "wrangler dev --port 8787",
+    "test": "node --test test/status-sync.test.mjs",
+    "test:legacy": "vitest"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.4.3",
